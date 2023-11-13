@@ -1,0 +1,473 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>aicli: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">github.com/jaffee/aicli/pkg/aicli/cmd.go (56.9%)</option>
+				
+				<option value="file1">github.com/jaffee/aicli/pkg/aicli/echoai.go (87.5%)</option>
+				
+				<option value="file2">github.com/jaffee/aicli/pkg/aicli/types.go (100.0%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">not covered</span>
+				<span class="cov8">covered</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">package aicli
+
+import (
+        "bufio"
+        "fmt"
+        "io"
+        "os"
+        "path/filepath"
+        "strconv"
+        "strings"
+
+        "github.com/pkg/errors"
+        "github.com/wader/readline"
+)
+
+const (
+        maxFileSize = 10000
+)
+
+type Cmd struct {
+        OpenAIAPIKey string  `flag:"openai-api-key" help:"Your API key for OpenAI."`
+        OpenAIModel  string  `flag:"openai-model" help:"Model name for OpenAI."`
+        Temperature  float64 `help:"Passed to model, higher numbers tend to generate less probable responses."`
+        Verbose      bool    `help:"Enables debug output."`
+        ContextLimit int     `help:"Maximum number of bytes of context to keep. Earlier parts of the conversation are discarded."`
+
+        messages []Message
+        totalLen int
+
+        stdin  io.ReadCloser
+        stdout io.Writer
+        stderr io.Writer
+
+        dotAICLIDir string
+        historyPath string
+
+        client AI
+}
+
+func NewCmd(client AI) *Cmd <span class="cov8" title="1">{
+        return &amp;Cmd{
+                OpenAIAPIKey: "",
+                OpenAIModel:  "gpt-3.5-turbo",
+                Temperature:  0.7,
+                ContextLimit: 10000, // 10,000 bytes ~2000 tokens
+
+                messages: []Message{},
+
+                stdin:  os.Stdin,
+                stdout: os.Stdout,
+                stderr: os.Stderr,
+
+                client: client,
+        }
+}</span>
+
+func (cmd *Cmd) SetAI(ai AI) <span class="cov0" title="0">{
+        cmd.client = ai
+}</span>
+
+func (cmd *Cmd) Run() error <span class="cov8" title="1">{
+        if err := cmd.checkConfig(); err != nil </span><span class="cov0" title="0">{
+                return errors.Wrap(err, "checking config")
+        }</span>
+        <span class="cov8" title="1">if err := cmd.setupConfigDir(); err != nil </span><span class="cov0" title="0">{
+                return errors.Wrap(err, "setting up config dir")
+        }</span>
+        <span class="cov8" title="1">if err := cmd.readConfigFile(); err != nil </span><span class="cov0" title="0">{
+                return errors.Wrap(err, "reading config file")
+        }</span>
+
+        <span class="cov8" title="1">rl, err := readline.NewEx(&amp;readline.Config{
+                Prompt:       "&gt; ",
+                HistoryFile:  cmd.getHistoryFilePath(),
+                HistoryLimit: 1000000,
+
+                Stdin:  cmd.stdin,
+                Stdout: cmd.stdout,
+                Stderr: cmd.stderr,
+        })
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+
+        <span class="cov8" title="1">for </span><span class="cov8" title="1">{
+                line, err := rl.Readline()
+                if err == readline.ErrInterrupt </span><span class="cov0" title="0">{
+                        continue</span>
+                } else<span class="cov8" title="1"> if err == io.EOF </span><span class="cov8" title="1">{
+                        break</span>
+                } else<span class="cov8" title="1"> if err != nil </span><span class="cov0" title="0">{
+                        return errors.Wrap(err, "reading line")
+                }</span> else<span class="cov8" title="1"> if len(line) == 0 </span><span class="cov0" title="0">{
+                        continue</span>
+                }
+                <span class="cov8" title="1">if isMeta(line) </span><span class="cov8" title="1">{
+                        cmd.handleMeta(line)
+                        continue</span>
+                }
+                <span class="cov8" title="1">cmd.appendMessage(SimpleMsg{RoleField: "user", ContentField: line})
+                if err := cmd.sendMessages(); err != nil </span><span class="cov0" title="0">{
+                        cmd.errOut(err, "")
+                }</span>
+        }
+
+        <span class="cov8" title="1">return nil</span>
+}
+
+func (cmd *Cmd) messagesWithinLimit() []Message <span class="cov8" title="1">{
+        total := 0
+        for i := len(cmd.messages) - 1; i &gt;= 0; i-- </span><span class="cov8" title="1">{
+                total += len(cmd.messages[i].Content())
+                if total &gt; cmd.ContextLimit </span><span class="cov0" title="0">{
+                        return cmd.messages[i:]
+                }</span>
+        }
+        <span class="cov8" title="1">return cmd.messages</span>
+}
+
+func (cmd *Cmd) sendMessages() error <span class="cov8" title="1">{
+        msg, err := cmd.client.StreamResp(cmd.messagesWithinLimit(), cmd.stdout)
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+        <span class="cov8" title="1">cmd.messages = append(cmd.messages, msg)
+        cmd.out("")
+        return nil</span>
+}
+
+func (cmd *Cmd) handleMeta(line string) <span class="cov8" title="1">{
+        parts := strings.SplitN(line, " ", 2)
+        var err error
+        switch parts[0] </span>{
+        case `\reset`:<span class="cov8" title="1">
+                cmd.messages = []Message{}
+                cmd.totalLen = 0</span>
+        case `\messages`:<span class="cov8" title="1">
+                cmd.printMessages()</span>
+        case `\config`:<span class="cov8" title="1">
+                cmd.printConfig()</span>
+        case `\file`:<span class="cov8" title="1">
+                if len(parts) &lt; 2 </span><span class="cov0" title="0">{
+                        err = errors.New("need a file name for \\file command")
+                }</span> else<span class="cov8" title="1"> {
+                        err = cmd.sendFile(parts[1])
+                }</span>
+        case `\system`:<span class="cov8" title="1">
+                if len(parts) == 1 </span><span class="cov0" title="0">{
+                        // TODO need a way to clear system message, but I think just doing \system should print the system message
+                        // need tests for error cases (e.g. wrong number of args) for each system message
+                        break</span>
+                }
+                <span class="cov8" title="1">msg := SimpleMsg{
+                        RoleField:    "system",
+                        ContentField: parts[1],
+                }
+                if len(cmd.messages) == 0 || cmd.messages[0].Role() != "system" </span><span class="cov8" title="1">{
+                        // prepend a system message
+                        cmd.messages = append([]Message{msg}, cmd.messages...)
+                }</span> else<span class="cov0" title="0"> {
+                        // replace the existing system message
+                        cmd.messages[0] = msg
+                }</span>
+        case `\context`:<span class="cov0" title="0">
+                if len(parts) != 2 </span><span class="cov0" title="0">{
+                        err = errors.New("context requires a single integer argument")
+                        break</span>
+                }
+                <span class="cov0" title="0">var limit int
+                limit, err = strconv.Atoi(parts[1])
+                if err != nil </span><span class="cov0" title="0">{
+                        err = errors.Wrap(err, "argument must be a number")
+                        break</span>
+                }
+                <span class="cov0" title="0">if limit &lt;= 0 </span><span class="cov0" title="0">{
+                        err = errors.New("limit must be positive")
+                        break</span>
+                }
+                <span class="cov0" title="0">cmd.ContextLimit = limit</span>
+        default:<span class="cov0" title="0">
+                err = errors.Errorf("Unknown meta command '%s'", line)</span>
+        }
+        <span class="cov8" title="1">if err != nil </span><span class="cov0" title="0">{
+                cmd.err(err)
+        }</span>
+}
+
+func (cmd *Cmd) sendFile(file string) error <span class="cov8" title="1">{
+        f, err := os.Open(file)
+        if err != nil </span><span class="cov0" title="0">{
+                return errors.Wrapf(err, "opening file '%s'", file)
+        }</span>
+        <span class="cov8" title="1">if stats, err := f.Stat(); err != nil </span><span class="cov0" title="0">{
+                return errors.Wrapf(err, "couldn't stat '%s'", file)
+        }</span> else<span class="cov8" title="1"> if stats.Size() &gt; maxFileSize </span><span class="cov0" title="0">{
+                return errors.Wrap(err, "file too large")
+        }</span>
+
+        <span class="cov8" title="1">b := &amp;strings.Builder{}
+        b.WriteString(fmt.Sprintf("Here is a file named '%s' that I'll refer to later, you can just say 'ok': \n```\n", file))
+        if _, err := io.Copy(b, f); err != nil </span><span class="cov0" title="0">{
+                return errors.Wrapf(err, "reading file '%s'", file)
+        }</span>
+        <span class="cov8" title="1">b.WriteString("\n```\n")
+        cmd.appendMessage(SimpleMsg{RoleField: "user", ContentField: b.String()})
+        msg, err := cmd.client.StreamResp(cmd.messages, cmd.stdout)
+        if err != nil </span><span class="cov0" title="0">{
+                return errors.Wrap(err, "sending file")
+        }</span>
+        <span class="cov8" title="1">cmd.appendMessage(msg)
+        cmd.out("")
+        return nil</span>
+}
+
+func (cmd *Cmd) appendMessage(msg Message) <span class="cov8" title="1">{
+        cmd.messages = append(cmd.messages, msg)
+        cmd.totalLen += len(msg.Content())
+}</span>
+
+func (cmd *Cmd) printMessages() <span class="cov8" title="1">{
+        for _, msg := range cmd.messages </span><span class="cov8" title="1">{
+                cmd.out("%9s: %s", msg.Role(), msg.Content())
+        }</span>
+}
+
+// isMeta returns true if the line is a meta command
+func isMeta(line string) bool <span class="cov8" title="1">{
+        return line[0] == '\\'
+}</span>
+
+// out writes output back to the user on stdout. For convenience, it adds a newline.
+func (cmd *Cmd) out(format string, a ...any) <span class="cov8" title="1">{
+        fmt.Fprintf(cmd.stdout, format+"\n", a...)
+}</span>
+
+func (cmd *Cmd) err(err error) <span class="cov0" title="0">{
+        fmt.Fprintf(cmd.stderr, err.Error()+"\n")
+}</span>
+
+// errOut wraps the error and writes it to the user on stderr.
+func (cmd *Cmd) errOut(err error, format string, a ...any) <span class="cov0" title="0">{
+        fmt.Fprintf(cmd.stderr, "%s: %v", fmt.Sprintf(format, a...), err.Error())
+}</span>
+
+// checkConfig ensures the command configuration is valid before proceeding.
+func (cmd *Cmd) checkConfig() error <span class="cov8" title="1">{
+        if cmd.OpenAIAPIKey == "" </span><span class="cov0" title="0">{
+                return errors.New("Need an API key")
+        }</span>
+        <span class="cov8" title="1">return nil</span>
+}
+
+func (cmd *Cmd) printConfig() <span class="cov8" title="1">{
+        fmt.Fprintf(cmd.stderr, "OpenAI_API_Key: length=%d\n", len(cmd.OpenAIAPIKey))
+        fmt.Fprintf(cmd.stderr, "OpenAIModel: %s\n", cmd.OpenAIModel)
+        fmt.Fprintf(cmd.stderr, "Temperature: %f\n", cmd.Temperature)
+        fmt.Fprintf(cmd.stderr, "Verbose: %v\n", cmd.Verbose)
+        fmt.Fprintf(cmd.stderr, "ContextLimit: %d\n", cmd.ContextLimit)
+}</span>
+
+func (cmd *Cmd) setupConfigDir() error <span class="cov8" title="1">{
+        if cmd.dotAICLIDir != "" </span><span class="cov8" title="1">{
+                return nil
+        }</span>
+        <span class="cov0" title="0">home, err := os.UserHomeDir()
+        if err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+        <span class="cov0" title="0">path := filepath.Join(home, ".aicli")
+        if err := os.MkdirAll(path, 0755); err != nil </span><span class="cov0" title="0">{
+                return err
+        }</span>
+        <span class="cov0" title="0">cmd.dotAICLIDir = path
+        return nil</span>
+}
+
+func (cmd *Cmd) getHistoryFilePath() string <span class="cov8" title="1">{
+        if cmd.historyPath != "" </span><span class="cov0" title="0">{
+                return cmd.historyPath
+        }</span>
+        <span class="cov8" title="1">return filepath.Join(cmd.dotAICLIDir, "history")</span>
+}
+
+func (cmd *Cmd) readConfigFile() error <span class="cov8" title="1">{
+        path := filepath.Join(cmd.dotAICLIDir, "config")
+        f, err := os.Open(path)
+        if os.IsNotExist(err) </span><span class="cov8" title="1">{
+                return nil
+        }</span> else<span class="cov0" title="0"> if err != nil </span><span class="cov0" title="0">{
+                return errors.Wrap(err, "opening file")
+        }</span>
+        <span class="cov0" title="0">sc := bufio.NewScanner(f)
+        for sc.Scan() </span><span class="cov0" title="0">{
+                line := sc.Text()
+                if len(line) == 0 </span><span class="cov0" title="0">{
+                        continue</span>
+                }
+                <span class="cov0" title="0">if isMeta(line) </span><span class="cov0" title="0">{
+                        cmd.handleMeta(line)
+                        continue</span>
+                } else<span class="cov0" title="0"> if line[0] == '#' </span><span class="cov0" title="0">{
+                        continue</span>
+                } else<span class="cov0" title="0"> {
+                        return err
+                }</span>
+        }
+        <span class="cov0" title="0">return nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">package aicli
+
+import (
+        "io"
+
+        "github.com/pkg/errors"
+)
+
+var _ AI = &amp;Echo{} // assert that Client satisfies AI interface
+
+// Echo is an AI implementation for testing which repeats the user's last
+// message back.
+type Echo struct{}
+
+func (c *Echo) StreamResp(msgs []Message, output io.Writer) (Message, error) <span class="cov8" title="1">{
+        var resp string
+        if len(msgs) == 0 </span><span class="cov8" title="1">{
+                resp = "0 msgs"
+        }</span> else<span class="cov8" title="1"> {
+                resp = msgs[len(msgs)-1].Content()
+        }</span>
+
+        <span class="cov8" title="1">_, err := output.Write([]byte(resp))
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, errors.Wrap(err, "writing msg")
+        }</span>
+        <span class="cov8" title="1">return SimpleMsg{RoleField: RoleAssistant, ContentField: resp}, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file2" style="display: none">package aicli
+
+import "io"
+
+type AI interface {
+        StreamResp(msgs []Message, output io.Writer) (Message, error)
+}
+
+const (
+        RoleAssistant = "assistant"
+        RoleUser      = "user"
+        RoleSystem    = "system"
+)
+
+type Message interface {
+        Role() string
+        Content() string
+}
+
+type SimpleMsg struct {
+        RoleField    string
+        ContentField string
+}
+
+func (s SimpleMsg) Role() string    <span class="cov8" title="1">{ return s.RoleField }</span>
+func (s SimpleMsg) Content() string <span class="cov8" title="1">{ return s.ContentField }</span>
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
